@@ -72,6 +72,21 @@ def test_single_cell_line():
     assert h.detect([["Badkamer 24 6,1 640"]]) == [{"name": "Badkamer", "temp": 24, "loss_w": 640}]
 
 
+def test_narrow_columns_glued_name_and_temperature():
+    # smalle PDF-kolommen: pdf.js voegt naam, temperatuur en andere waarden samen
+    text = ("Ruimte\tTemperatuur Totaal warmteverlies [W]\n"
+            "Woonkamer 20\t1850\n"
+            "0.02 Keuken\t20\t9,1\t640\n"
+            "1.01 Slaapkamer 2 18 11,2\t505\n"
+            "Kamer 12\t700\n"            # 12 is een ruimtenummer, geen ontwerptemperatuur
+            "Kamer 14\t20\t650\n").encode("utf-8")  # temperatuur in eigen kolom: naam blijft heel
+    rooms = h.parse(text, headerless=True)
+    assert rooms == [{"name": "Woonkamer", "temp": 20, "loss_w": 1850},
+                     {"name": "Keuken", "temp": 20, "loss_w": 640},
+                     {"name": "Slaapkamer 2", "temp": 18, "loss_w": 505},
+                     {"name": "Kamer 14", "temp": 20, "loss_w": 650}]
+
+
 def test_xlsx_roundtrip():
     openpyxl = pytest.importorskip("openpyxl")
     wb = openpyxl.Workbook()

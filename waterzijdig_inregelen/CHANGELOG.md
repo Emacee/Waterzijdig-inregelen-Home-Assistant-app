@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3
+- Warmteverlies uit PDF: ruimtes in tabellen met **smalle kolommen** worden nu herkend. pdf.js
+  voegt daar naam en waarden samen ("1.01 Slaapkamer 2 18 11,2"); de app haalt de naam
+  ("Slaapkamer 2"), de ontwerptemperatuur en het warmteverlies er weer uit. Een voorloopcode
+  als "0.01" valt weg, een ruimtenummer blijft bij de naam, en een getal achter de naam telt
+  alleen als temperatuur als het een gangbare ontwerptemperatuur is (14–26 °C).
+
 ## 0.3.2
 - Dependencies bijgewerkt: FastAPI 0.168.5, uvicorn 0.58.0, python-multipart 0.0.37 en het
   Home Assistant base-image 3.13-alpine3.24-2026.11.1.

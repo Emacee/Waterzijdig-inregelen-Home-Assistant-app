@@ -137,6 +137,60 @@ def _with_header(table: Table) -> List[Dict[str, Any]]:
 
 # ---- zonder kopregel ------------------------------------------------------------
 
+_CODE = re.compile(r"^\d+(?:[.,]\d+)+$")           # ruimtecode als 0.01 of 1.04
+_NAME_NUM = re.compile(r"^\d[a-z]?$", re.I)          # "Slaapkamer 2", "Kamer 3b"
+
+
+def _split_glued(cell: str) -> Tuple[str, str]:
+    """(naam, getallen erachter) uit één cel waarin smalle PDF-kolommen aan elkaar plakken.
+
+    "1.01 Slaapkamer 2 18 11,2" → ("Slaapkamer 2", "18 11,2"): een voorloopcode valt weg, één
+    los cijfer (of cijfer+letter) direct na de tekst hoort bij de naam, de rest zijn waarden.
+    """
+    toks = cell.split()
+    if len(toks) > 1 and _CODE.match(toks[0]) and any(_is_text(t) for t in toks[1:]):
+        toks = toks[1:]
+    last = max((i for i, t in enumerate(toks) if _is_text(t)), default=-1)
+    if last < 0:
+        return cell, ""
+    end = last + 1
+    if end < len(toks) and _NAME_NUM.match(toks[end]):
+        end += 1
+    return " ".join(toks[:end]), " ".join(toks[end:])
+
+
+def _values(text: str) -> Tuple[Optional[float], List[float], List[float]]:
+    """(temperatuur met °C, vermogens in W, getallen zonder eenheid) uit een stuk tekst."""
+    temp: Optional[float] = None
+    watts: List[float] = []
+    plain: List[float] = []
+    for m in _NUM.finditer(text):
+        val = to_number(m.group(1))
+        if val is None:
+            continue
+        unit = re.sub(r"\s+", "", (m.group(2) or "").lower())
+        if unit in ("°c", "℃"):
+            if temp is None and 5 <= val <= 30:
+                temp = val
+        elif unit == "w":
+            watts.append(val)
+        elif unit == "kw":
+            watts.append(val * 1000)
+        elif not unit:
+            plain.append(val)
+    return temp, watts, plain
+
+
+def _pick_temp(temp: Optional[float], plain: List[float], lo: float, hi: float) -> Optional[float]:
+    if temp is not None:
+        return temp
+    for val in plain:
+        if lo <= val <= hi:
+            plain.remove(val)
+            return val
+    return None
+
+
 def _from_row(row: Sequence[str]) -> Optional[Dict[str, Any]]:
     cells = [c.strip() for c in row if c and c.strip()]
     name, rest = None, ""
@@ -146,36 +200,20 @@ def _from_row(row: Sequence[str]) -> Optional[Dict[str, Any]]:
             break
     if name is None:
         return None
-    if not rest.strip():
-        # alles in één cel: de naam is de tekst vóór de afsluitende reeks getallen
-        m = re.match(r"^(.*?[^\W\d_][^\d]*?)\s+((?:-?\d[\d.,]*\s*(?:°\s*c|℃|kw|w|m[2²3³]|%|k)?\s*)+)$",
-                     name, re.I)
-        if not m:
-            return None
-        name, rest = m.group(1), m.group(2)
-    temp, temp_unit = None, False
-    watts: List[float] = []
-    plain: List[float] = []
-    for m in _NUM.finditer(rest):
-        val = to_number(m.group(1))
-        if val is None:
-            continue
-        unit = re.sub(r"\s+", "", (m.group(2) or "").lower())
-        if unit in ("°c", "℃"):
-            if not temp_unit and 5 <= val <= 30:
-                temp, temp_unit = val, True
-        elif unit == "w":
-            watts.append(val)
-        elif unit == "kw":
-            watts.append(val * 1000)
-        elif not unit:
-            plain.append(val)
-    if temp is None:
-        for val in plain:
-            if 10 <= val <= 28:
-                temp = val
-                plain.remove(val)
-                break
+    temp_c, watts, plain = _values(rest)
+    temp = _pick_temp(temp_c, plain, 10, 28)
+    glued, tail = _split_glued(name)
+    if temp is None and tail:
+        # Smalle kolommen plakken in PDF-tekst aan elkaar ("Woonkamer 20 38,4" | "1850"), of alles
+        # staat in één cel: dan staan temperatuur en waarden achter de naam. Komt de temperatuur
+        # alléén daarvandaan terwijl er wel andere kolommen zijn, dan moet het een gangbare
+        # ontwerptemperatuur zijn (14–26 °C), zodat een ruimtenummer als "Kamer 12" geen 12 °C wordt.
+        t_c, t_watts, t_plain = _values(tail)
+        temp = _pick_temp(t_c, t_plain, *((10, 28) if not rest.strip() else (14, 26)))
+        if temp is not None:
+            name, watts, plain = glued, t_watts + watts, t_plain + plain
+    elif tail == "":
+        name = glued  # alleen een voorloopcode ("0.01 Woonkamer") valt weg
     if temp is None:
         return None
     cand = watts or [v for v in plain if v >= 30]
