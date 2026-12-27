@@ -1,7 +1,7 @@
 configuration:
   log_level:
     name: Logniveau
-    description: Hoeveel de add-on logt.
+    description: Hoeveel de add-on logt. Elk afzonderlijk verzoek komt alleen bij debug in het log.
   max_upload_mb:
     name: Max. uploadgrootte (MB)
     description: Grootste plattegrondafbeelding die geüpload kan worden.

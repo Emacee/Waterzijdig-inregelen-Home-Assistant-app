@@ -101,7 +101,8 @@ class Store:
             os.makedirs(os.path.join(d, "floorplans"), exist_ok=True)
             tmp = self._file(p["id"]) + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(p, fh, ensure_ascii=False, indent=1)
+                # compact: minder schrijfwerk per opslag (spaart o.a. SD-kaarten)
+                json.dump(p, fh, ensure_ascii=False, separators=(",", ":"))
             os.replace(tmp, self._file(p["id"]))
         return p
 

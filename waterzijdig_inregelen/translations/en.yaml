@@ -1,7 +1,7 @@
 configuration:
   log_level:
     name: Log level
-    description: Verbosity of the add-on log.
+    description: Verbosity of the add-on log. Individual requests are only logged at debug.
   max_upload_mb:
     name: Max. upload size (MB)
     description: Largest floorplan image that can be uploaded.

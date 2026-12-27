@@ -9,7 +9,7 @@ jobs:
     name: Add-on lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: frenck/action-addon-linter@v2
         with:
           path: ./waterzijdig_inregelen
@@ -18,11 +18,11 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: pip install -r waterzijdig_inregelen/requirements.txt pytest httpx
+      - run: pip install -r waterzijdig_inregelen/requirements.txt pytest httpx2
       - run: pytest waterzijdig_inregelen/tests
 
   build:
@@ -32,11 +32,11 @@ jobs:
       matrix:
         arch: [amd64, aarch64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Read base image
         id: base
         run: echo "image=$(yq '.build_from.${{ matrix.arch }}' waterzijdig_inregelen/build.yaml)" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
         if: matrix.arch != 'amd64'
       - name: Build image (not pushed)
         run: >

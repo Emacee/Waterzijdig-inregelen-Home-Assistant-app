@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.2
+- Dependencies bijgewerkt: FastAPI 0.168.5, uvicorn 0.58.0, python-multipart 0.0.37 en het
+  Home Assistant base-image 3.13-alpine3.24-2026.11.1.
+- PDF-ondersteuning naar **pdf.js 6.5.438** (was 3.11.174). Deze versie voert geen code uit
+  fonts meer uit (CVE-2024-4367 is daarmee weg, niet alleen afgeschermd). Plattegronden met
+  JPEG2000- of JBIG2-afbeeldingen werken via de JavaScript-decoders, zodat de
+  beveiligingsregels (CSP) niet ruimer hoeven voor WebAssembly.
+- Minder resources zolang de app draait (gemeten: ~⅓ minder CPU per verzoek tijdens een
+  meetronde, en het log groeit niet meer mee met elk verzoek):
+  - de stooklijn wordt ~3× sneller berekend (zelfde uitkomsten) en niet opnieuw als alleen
+    metingen of posities veranderen;
+  - de KNMI-dagtemperaturen blijven op de server: antwoorden zijn tientallen kB kleiner;
+  - projecten worden compact opgeslagen (minder schrijfwerk, spaart SD-kaarten);
+  - de ingebouwde OpenTelemetry-instrumentatie van FastAPI staat uit, en geen
+    omgevingsvariabele kan die meer aanzetten;
+  - toegangsregels per verzoek komen alleen nog in het log bij log-niveau *debug*;
+  - app.js en style.css blijven in de browser bewaard tot de volgende update, dus minder
+    verzoeken via de ingress-proxy;
+  - de KNMI-netwerkcode wordt pas geladen als je temperaturen ophaalt;
+  - het aantal gelijktijdige verbindingen is begrensd;
+  - bytecode wordt bij het bouwen gecompileerd, en pip/setuptools staan niet meer in het
+    image.
+
 ## 0.3.1
 - Stooklijn: de rechte stooklijn staat er altijd in drie notaties, zodat hij op elke ketel of
   thermostaat direct in te stellen is:

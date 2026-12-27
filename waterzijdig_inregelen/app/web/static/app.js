@@ -7,7 +7,8 @@ const S = {
   fpId: null, selectedId: null, mode: "plan", zoom: 1, compact: false,
   pipeId: null, draw: null, schema: null, schemaZoom: 1, heating: null,
 };
-// pdf.js 3.11.174 (Apache-2.0) wordt met de add-on meegeleverd: werkt offline en zonder CDN.
+// pdf.js 6.5.438 (Apache-2.0, legacy-build voor oudere browsers/WebViews) wordt met de add-on
+// meegeleverd: werkt offline en zonder CDN, en wordt pas geladen als er een PDF geopend wordt.
 const PDFJS = "static/pdfjs/";
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -1451,24 +1452,25 @@ function imageSize(file) {
   });
 }
 
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = src; s.onload = resolve;
-    s.onerror = () => reject(new Error("PDF-ondersteuning kon niet geladen worden. Exporteer de PDF als PNG/JPG."));
-    document.head.appendChild(s);
-  });
-}
+let pdfjsLib = null;
 
 async function openPdf(file) {
-  if (!window.pdfjsLib) {
+  if (!pdfjsLib) {
     toast("PDF-ondersteuning laden…");
-    await loadScript(PDFJS + "pdf.min.js");
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.js";
+    // Absolute URL's: de worker lost relatieve paden op ten opzichte van zijn eigen locatie.
+    const base = new URL(PDFJS, document.baseURI).href;
+    try {
+      pdfjsLib = await import(base + "pdf.min.mjs");
+    } catch (e) {
+      throw new Error("PDF-ondersteuning kon niet geladen worden. Exporteer de PDF als PNG/JPG.");
+    }
+    pdfjsLib.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs";
   }
-  // isEvalSupported: false sluit CVE-2024-4367 (code uitvoeren via een kwaadaardig PDF-font).
-  return window.pdfjsLib.getDocument({
-    data: await file.arrayBuffer(), isEvalSupported: false, enableXfa: false,
+  // pdf.js 4+ gebruikt geen eval meer voor fonts (CVE-2024-4367 is daarmee weg). WebAssembly staat
+  // uit omdat de CSP het niet toestaat: JPEG2000/JBIG2-afbeeldingen gaan via de JS-varianten in wasm/.
+  return pdfjsLib.getDocument({
+    data: await file.arrayBuffer(), enableXfa: false, useWasm: false,
+    wasmUrl: new URL(PDFJS + "wasm/", document.baseURI).href, isEvalSupported: false,
   }).promise;
 }
 

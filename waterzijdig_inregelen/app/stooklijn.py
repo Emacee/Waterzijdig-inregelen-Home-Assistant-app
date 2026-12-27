@@ -33,13 +33,11 @@ from __future__ import annotations
 
 import json
 import re
-import urllib.parse
-import urllib.request
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import heatloss
-from .balance import CP_WH_PER_L_K, _num, design, heat_output, settings_of, solve_t_out
+from .balance import CP_WH_PER_L_K, _num, design, lmtd, settings_of, solve_t_out
 
 KNMI_URL = "https://www.daggegevens.knmi.nl/klimatologie/daggegevens"
 KNMI_STATIONS: List[Tuple[int, str]] = [
@@ -153,6 +151,9 @@ def _period(start: date, end: date, gas: float, dd: Optional[float]) -> Optional
 
 def fetch_knmi(station: int, start: date, end: date) -> Dict[str, float]:
     """Etmaalgemiddelde temperatuur [°C] per dag (inclusief ``end``) van een KNMI-station."""
+    import urllib.parse
+    import urllib.request  # pas laden bij gebruik: scheelt geheugen zolang niemand KNMI ophaalt
+
     data = urllib.parse.urlencode({"start": start.strftime("%Y%m%d"), "end": end.strftime("%Y%m%d"),
                                    "vars": "TG", "stns": str(station), "fmt": "json"}).encode()
     req = urllib.request.Request(KNMI_URL, data=data,
@@ -260,19 +261,38 @@ def gas_analysis(project: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]
 
 # ---- stooklijn --------------------------------------------------------------------
 
-def supply_needed(q: float, p_nom: float, n: float, nominal: Sequence[float], theta: float,
-                  dt: float) -> Optional[float]:
-    """Laagste aanvoer waarbij het element ``q`` afgeeft met ΔT = ``dt``; None als > T_MAX."""
-    lo, hi = theta + dt + 1e-3, T_MAX
-    if (heat_output(p_nom, n, nominal, hi, hi - dt, theta) or 0) < q:
+def _min_supply(q: float, dt: float, p_nom: float, n: float, nominal: Sequence[float],
+                theta: float, t_max: float) -> Optional[float]:
+    """Laagste aanvoer (tot ``t_max``) waarbij het element ``q`` afgeeft met ΔT = ``dt``.
+
+    Bisectie tot 1e-6 K: ruim nauwkeurig voor resultaten die op 0,1 °C worden afgerond, en
+    de helft van de stappen van doorrekenen tot machineprecisie (dit draait bij elk verzoek).
+    """
+    lm_nom = lmtd(*nominal)
+    if not lm_nom:
         return None
-    for _ in range(50):
+    k = p_nom / lm_nom ** n
+
+    def out(t: float) -> float:
+        lm = lmtd(t, t - dt, theta)
+        return k * lm ** n if lm is not None else 0.0
+
+    lo, hi = theta + dt + 1e-3, t_max
+    if out(hi) < q:
+        return None
+    while hi - lo > 1e-6:
         mid = (lo + hi) / 2
-        if (heat_output(p_nom, n, nominal, mid, mid - dt, theta) or 0) < q:
+        if out(mid) < q:
             lo = mid
         else:
             hi = mid
     return hi
+
+
+def supply_needed(q: float, p_nom: float, n: float, nominal: Sequence[float], theta: float,
+                  dt: float) -> Optional[float]:
+    """Laagste aanvoer waarbij het element ``q`` afgeeft met ΔT = ``dt``; None als > T_MAX."""
+    return _min_supply(q, dt, p_nom, n, nominal, theta, T_MAX)
 
 
 def supply_at_flow(q: float, flow: float, p_nom: float, n: float, nominal: Sequence[float],
@@ -280,17 +300,8 @@ def supply_at_flow(q: float, flow: float, p_nom: float, n: float, nominal: Seque
     """Aanvoer waarbij het element ``q`` afgeeft bij een vast debiet [l/h]."""
     if q <= 0:
         return theta
-    dt = q / (CP_WH_PER_L_K * flow)
-    lo, hi = theta + dt + 1e-3, T_MAX + 10
-    if (heat_output(p_nom, n, nominal, hi, hi - dt, theta) or 0) < q:
-        return hi
-    for _ in range(50):
-        mid = (lo + hi) / 2
-        if (heat_output(p_nom, n, nominal, mid, mid - dt, theta) or 0) < q:
-            lo = mid
-        else:
-            hi = mid
-    return hi
+    t = _min_supply(q, q / (CP_WH_PER_L_K * flow), p_nom, n, nominal, theta, T_MAX + 10)
+    return T_MAX + 10 if t is None else t
 
 
 def _loads(project: Dict[str, Any], cfg: Dict[str, Any], gas: Dict[str, Any],

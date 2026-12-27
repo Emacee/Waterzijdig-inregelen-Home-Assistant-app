@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import hashlib
 import io
 import json
 import logging
+import mimetypes
 import os
 from datetime import date as _date, datetime, timedelta
 from typing import Any, Dict, List, Literal, Optional, Tuple
@@ -46,9 +48,14 @@ store = Store(os.environ.get("DATA_DIR", "/data"))
 # (lokaal ontwikkelen en tests).
 ALLOWED_CLIENTS = {h for h in os.environ.get("ALLOWED_CLIENTS", "").split(",") if h}
 
-# Geen /docs of /openapi.json: de UI is de enige client.
+# Geen /docs of /openapi.json: de UI is de enige client. De ingebouwde OpenTelemetry-instrumentatie
+# van FastAPI staat uit: geen werk per request, en geen omgevingsvariabele die een exporter aanzet.
 app = FastAPI(title="Waterzijdig Inregelen", version=__version__,
-              docs_url=None, redoc_url=None, openapi_url=None)
+              docs_url=None, redoc_url=None, openapi_url=None,
+              telemetry={"tracing": False, "metrics": False, "logs": False,
+                         "operation_spans": False, "auto_configure": False})
+# pdf.js is een ES-module; Alpine heeft geen /etc/mime.types en met nosniff moet het type kloppen.
+mimetypes.add_type("text/javascript", ".mjs")
 app.mount("/static", StaticFiles(directory=os.path.join(_WEB, "static")), name="static")
 
 _CSP = ("default-src 'self'; script-src 'self'; worker-src 'self' blob:; "
@@ -66,6 +73,11 @@ async def _guard(request: Request, call_next):
         return JSONResponse({"detail": f"Bestand groter dan {MAX_UPLOAD // 1024 // 1024} MB"},
                             status_code=413)
     response = await call_next(request)
+    # app.js en style.css worden met ?v=<versie> geladen: die mag de browser tot de volgende
+    # update bewaren, zodat een paginabezoek geen extra verzoeken via de ingress-proxy kost.
+    if (request.url.path.startswith("/static/") and response.status_code == 200
+            and request.query_params.get("v") == __version__):
+        response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
     response.headers.setdefault("Content-Security-Policy", _CSP)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -77,9 +89,35 @@ async def _not_found(_: Request, exc: NotFound):
     return JSONResponse({"detail": "Niet gevonden"}, status_code=404)
 
 
+# Velden die de stooklijn niet gebruikt: tijdens een meetronde (de meest voorkomende wijziging)
+# en bij het verslepen van elementen hoeft hij dan niet opnieuw berekend te worden.
+_NOT_FOR_HEATING = frozenset({"measurements", "x", "y", "notes"})
+_heating_cache: Dict[str, Tuple[bytes, Dict[str, Any]]] = {}
+
+
+def _heating(p: Dict[str, Any]) -> Dict[str, Any]:
+    raw = json.dumps([p.get("settings"), p.get("rooms"), p.get("gas_periods"), p.get("knmi"),
+                      [{k: v for k, v in e.items() if k not in _NOT_FOR_HEATING}
+                       for e in p.get("emitters") or []]],
+                     sort_keys=True, default=str).encode()
+    key = hashlib.blake2b(raw, digest_size=16).digest()
+    hit = _heating_cache.get(p.get("id", ""))
+    if hit and hit[0] == key:
+        return hit[1]
+    res = stooklijn.analyze(p)
+    if len(_heating_cache) >= 8:  # alleen de laatst gebruikte projecten bewaren
+        _heating_cache.pop(next(iter(_heating_cache)))
+    _heating_cache[p.get("id", "")] = (key, res)
+    return res
+
+
 def _out(p: Dict[str, Any]) -> Dict[str, Any]:
-    return {"project": p, "analysis": analyze(p), "schema": build_schema(p),
-            "heating": stooklijn.analyze(p)}
+    heating = _heating(p)
+    # De KNMI-dagtemperaturen (jaren aan dagwaarden) heeft alleen de server nodig; de UI krijgt de
+    # samenvatting via "heating". Scheelt tientallen kB per antwoord.
+    if (p.get("knmi") or {}).get("temps"):
+        p = dict(p, knmi={k: v for k, v in p["knmi"].items() if k != "temps"})
+    return {"project": p, "analysis": analyze(p), "schema": build_schema(p), "heating": heating}
 
 
 # ---- payloads ----------------------------------------------------------------
@@ -243,10 +281,15 @@ class FloorplanUpdate(_M):
 
 # ---- pagina ------------------------------------------------------------------
 
+with open(os.path.join(_WEB, "index.html"), encoding="utf-8") as _fh:
+    _INDEX = (_fh.read().replace('"static/app.js"', f'"static/app.js?v={__version__}"')
+              .replace('"static/style.css"', f'"static/style.css?v={__version__}"'))
+
+
 @app.get("/")
 async def index():
-    return FileResponse(os.path.join(_WEB, "index.html"),
-                        headers={"Cache-Control": "no-cache"})
+    return Response(_INDEX, media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/health")

@@ -235,7 +235,7 @@ optioneel een label: `8=0.56:N`.
 
 | optie | standaard | betekenis |
 |---|---|---|
-| `log_level` | `info` | Hoeveel de add-on logt. |
+| `log_level` | `info` | Hoeveel de add-on logt. Elk afzonderlijk verzoek komt alleen bij `debug` in het log. |
 | `max_upload_mb` | `25` | Maximale grootte van een plattegrond of warmteverliesberekening. |
 
 De cv-temperatuur, doel-ΔT's en ventieltypes zijn instellingen per project (⚙ in het

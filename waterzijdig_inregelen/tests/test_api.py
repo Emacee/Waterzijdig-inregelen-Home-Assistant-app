@@ -1,11 +1,15 @@
 import importlib
+import json
 import os
 import sys
 
 import pytest
 
 pytest.importorskip("fastapi")
-pytest.importorskip("httpx")
+try:  # starlette.testclient gebruikt httpx2 (httpx is verouderd maar werkt nog)
+    import httpx2  # noqa: F401
+except ImportError:
+    pytest.importorskip("httpx")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00"
@@ -75,6 +79,48 @@ def test_security_headers_and_no_docs(client):
     assert r.headers["x-content-type-options"] == "nosniff"
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert client.get(path).status_code == 404
+
+
+def test_static_caching_and_module_type(client):
+    from app import __version__
+    html = client.get("/").text
+    assert f'static/app.js?v={__version__}' in html and f'static/style.css?v={__version__}' in html
+    r = client.get(f"/static/app.js?v={__version__}")
+    assert "immutable" in r.headers["cache-control"]
+    assert "immutable" not in client.get("/static/app.js").headers.get("cache-control", "")
+    assert "immutable" not in client.get("/static/app.js?v=0.0.0").headers.get("cache-control", "")
+    for path in ("pdfjs/pdf.min.mjs", "pdfjs/pdf.worker.min.mjs", "pdfjs/wasm/openjpeg_nowasm_fallback.js"):
+        r = client.get("/static/" + path)
+        assert r.status_code == 200 and "javascript" in r.headers["content-type"], path
+
+
+def test_telemetry_disabled(client):
+    import app.main as m
+    assert not m.app._native_telemetry.enabled()
+    assert m.app._telemetry["auto_configure"] is False
+
+
+def test_heating_cached_between_measurements(client, monkeypatch):
+    import app.main as m
+    calls = []
+    real = m.stooklijn.analyze
+    monkeypatch.setattr(m.stooklijn, "analyze", lambda p: calls.append(1) or real(p))
+    pid = client.post("/api/projects", json={"name": "c"}).json()["project"]["id"]
+    eid = client.post(f"/api/projects/{pid}/emitters", json={"power_w": 1500, "room": "Kamer"}).json()["created_id"]
+    n = len(calls)
+    client.post(f"/api/projects/{pid}/measurements", json={"items": [{"emitter_id": eid, "t_in": 60, "t_out": 45}]})
+    client.put(f"/api/projects/{pid}/emitters/{eid}", json={"x": 0.5, "y": 0.5})
+    client.get(f"/api/projects/{pid}")
+    assert len(calls) == n  # metingen en positie veranderen de stooklijn niet
+    client.put(f"/api/projects/{pid}/emitters/{eid}", json={"power_w": 2000})
+    assert len(calls) == n + 1
+    client.put(f"/api/projects/{pid}", json={"settings": {"outdoor_design_temp": -8}})
+    client.put(f"/api/projects/{pid}/rooms", json={"rooms": [{"name": "Kamer", "temp": 20, "loss_w": 900}]})
+    assert len(calls) == n + 3
+    cached = client.post(f"/api/projects/{pid}/measurements",
+                         json={"items": [{"emitter_id": eid, "t_in": 55, "t_out": 40}]}).json()["heating"]
+    assert len(calls) == n + 3
+    assert cached == json.loads(json.dumps(real(m.store.get(pid))))
 
 
 def test_only_allowed_clients(tmp_path, monkeypatch):
@@ -277,6 +323,11 @@ def test_gas_periods_and_knmi(client, monkeypatch):
     assert gas["periods"][0]["dd"] == 31 * 15 and gas["ok"]
     assert r.json()["heating"]["knmi"]["name"] == "Eindhoven"
     assert "temps" not in r.json()["heating"]["knmi"]
+    # dagwaarden blijven op de server (de graaddagen blijven kloppen), maar gaan niet mee naar de UI
+    r = client.get(f"/api/projects/{pid}")
+    assert "temps" not in r.json()["project"]["knmi"]
+    assert r.json()["project"]["knmi"]["station"] == 370
+    assert r.json()["heating"]["gas"]["periods"][0]["dd"] == 31 * 15
 
     def boom(*_):
         raise OSError("geen netwerk")

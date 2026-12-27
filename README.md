@@ -97,7 +97,7 @@ repository.yaml          metadata voor de Home Assistant add-on store
 - Lokaal testen:
 
   ```bash
-  pip install -r waterzijdig_inregelen/requirements.txt pytest httpx
+  pip install -r waterzijdig_inregelen/requirements.txt pytest httpx2
   pytest waterzijdig_inregelen/tests
   ```
 
